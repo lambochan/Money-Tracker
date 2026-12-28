@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>My money calendar</title>
+<meta name="claude:search" content="A year calendar money tracker. Tap a date to add money in or out, and see earnings, expenses and cash on hand update. Also works as a budget planner or money diary.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#eef3f1;--card:#fff;--ink:#14302b;--mute:#536b66;--line:#cbd9d5;--acc:#0b6e5f;--on:#fff;--bad:#a3341f;color-scheme:light;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1c1a;--card:#172926;--ink:#e4efec;--mute:#9db5af;--line:#2d4641;--acc:#5fd0b8;--on:#08201b;--bad:#ff9a85;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f1c1a;--card:#172926;--ink:#e4efec;--mute:#9db5af;--line:#2d4641;--acc:#5fd0b8;--on:#08201b;--bad:#ff9a85;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:64rem;margin:auto;padding:1rem}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1rem;margin:1rem 0}
+h1{margin:.5rem 0 0;font-size:1.6rem}h2{font-size:1.1rem;margin:0 0 .5rem}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.6rem}
+label{display:grid;font-size:.85rem;color:var(--mute)}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:.45rem;min-width:0}
+button{cursor:pointer}button.main{background:var(--acc);color:var(--on);align-self:end}
+.big{font-size:2.2rem;font-weight:700;font-variant-numeric:tabular-nums}
+.row{display:flex;justify-content:space-between;gap:.6rem;align-items:center;border-top:1px solid var(--line);padding:.4rem 0;font-variant-numeric:tabular-nums}
+.row span:first-child{flex:1;overflow-wrap:anywhere}
+.bar{height:6px;background:var(--acc);border-radius:3px;margin-bottom:.3rem}
+#status,small{color:var(--mute)}.bad{color:var(--bad)}
+.months{display:grid;grid-template-columns:repeat(auto-fill,minmax(19rem,1fr));gap:.8rem}
+.months section{margin:0;padding:.6rem}
+.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;text-align:center}
+.grid button{padding:2px 0;min-height:2.8rem;font-size:.8rem;line-height:1.2}
+.grid small{display:block;font-size:.62rem;overflow:hidden}
+.grid .in small{color:var(--acc)}.grid .out small{color:var(--bad)}
+.grid button[aria-pressed=true]{border:2px solid var(--acc);font-weight:700}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:.6rem}
+.stats .big{font-size:1.6rem}
+</style>
+</head>
+<body>
+<main>
+<h1>My money calendar</h1>
+<div id="status" role="status">Loading your records…</div>
+<section>
+<div class="stats">
+<div>Cash on hand and savings<div class="big" id="cash"></div></div>
+<div>Earnings this year<div class="big" id="earn"></div></div>
+<div>Expenses this year<div class="big" id="spent"></div></div>
+</div>
+<form>
+<label>Year<input type="number" id="year" min="2000" max="2100"></label>
+<label>Money you had before your first entry (₱)<input type="number" id="start" step="0.01"></label>
+</form>
+</section>
+<section id="panel">
+<h2 id="dayTitle"></h2>
+<form id="f">
+<label>Type<select id="type"><option value="out">Expense (minus)</option><option value="in">Money in (plus)</option></select></label>
+<label>Amount (₱)<input type="number" id="amt" min="0.01" step="0.01" required></label>
+<label>Category<select id="cat"></select></label>
+<label>Note<input id="note" maxlength="80"></label>
+<button class="main" id="add" disabled>Add entry</button>
+</form>
+<div id="list"></div>
+</section>
+<div class="months" id="cal"></div>
+<p><small id="where"></small></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const peso=n=>'₱'+n.toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2});
+const sum=a=>a.reduce((t,x)=>t+Math.round(x.a*100),0)/100;
+let data={},col=null,db=null,queue=Promise.resolve();
+const now=new Date(),today=new Date(now-now.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+let sel=today;$('year').value=today.slice(0,4);
+function el(tag,text,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e}
+function month(k){const m=data[k]||{},items=[...(m.items||[])];
+  if(m.salary)items.push({id:'salary-'+k,d:k+'-01',a:m.salary,c:'Salary',n:'',t:'in'});
+  return {items,start:m.start||0}}
+const net=a=>sum(a.filter(x=>x.t==='in'))-sum(a.filter(x=>x.t!=='in'));
+function cats(){$('cat').replaceChildren(...($('type').value==='in'?['Salary','Bonus','Side income','Other']:['Food','Transport','Bills','Rent','Groceries','Family','Debt','Health','Shopping','Fun','Other']).map(c=>el('option',c)))}
+function render(){
+  const keys=Object.keys(data).filter(k=>k!=='settings'),all=keys.flatMap(k=>month(k).items);
+  const y=String($('year').value),mine=all.filter(x=>x.d.startsWith(y)),start=month('settings').start;
+  $('cash').textContent=peso(Math.round((start+net(all))*100)/100);
+  $('earn').textContent=peso(sum(mine.filter(x=>x.t==='in')));
+  $('spent').textContent=peso(sum(mine.filter(x=>x.t!=='in')));
+  if(document.activeElement!==$('start'))$('start').value=start||'';
+  const days={};mine.forEach(x=>(days[x.d]=days[x.d]||[]).push(x));
+  $('cal').replaceChildren(...Array.from({length:12},(_,i)=>{
+    const s=el('section',''),p=y+'-'+String(i+1).padStart(2,'0'),mm=mine.filter(x=>x.d.startsWith(p));
+    s.append(el('h2',new Date(y,i,1).toLocaleString('en',{month:'long'})),el('small','In '+peso(sum(mm.filter(x=>x.t==='in')))+', out '+peso(sum(mm.filter(x=>x.t!=='in')))));
+    const g=el('div','','grid');['Su','Mo','Tu','We','Th','Fr','Sa'].forEach(d=>g.append(el('span',d)));
+    for(let j=0;j<new Date(y,i,1).getDay();j++)g.append(el('span',''));
+    for(let d=1;d<=new Date(y,i+1,0).getDate();d++){
+      const date=p+'-'+String(d).padStart(2,'0'),b=el('button',d);b.type='button';
+      if(days[date]){const v=net(days[date]);b.className=v<0?'out':'in';
+        b.append(el('small',(v<0?'−':'+')+Math.abs(v).toLocaleString('en',{notation:'compact'})))}
+      b.setAttribute('aria-pressed',date===sel);b.setAttribute('aria-label',date);
+      b.onclick=()=>{sel=date;render();$('panel').scrollIntoView()};g.append(b)}
+    s.append(g);return s}));
+  $('dayTitle').textContent='Entries for '+sel;
+  const l=$('list');l.replaceChildren();
+  const today_=all.filter(x=>x.d===sel);
+  if(!today_.length)l.append(el('small','Nothing on this date yet. Tap another date below to change it.'));
+  today_.forEach(x=>{const r=el('div','','row'),del=el('button','Delete');
+    r.append(el('span',x.c+(x.n?', '+x.n:'')),el('span',(x.t==='in'?'+':'−')+peso(x.a)),del);
+    del.onclick=()=>{if(del.textContent==='Delete'){del.textContent='Confirm delete';return}
+      save(sel.slice(0,7),m=>m.items=m.items.filter(z=>z.id!==x.id))};
+    l.append(r)});
+}
+function save(k,change){
+  const m=JSON.parse(JSON.stringify(month(k)));change(m);if(k!=='settings')delete m.start;data[k]=m;render();
+  $('status').textContent='Saving…';
+  queue=queue.then(async()=>{
+    try{
+      if(db)await db.doc(col+'/'+k).set(data[k]);
+      else localStorage.setItem('expenses',JSON.stringify(data));
+      $('status').textContent='Saved.';
+    }catch(e){$('status').textContent='Could not save. Your last change may be lost after you close this page.'}
+  });
+}
+$('f').onsubmit=e=>{e.preventDefault();
+  const d=sel,x={id:Date.now()+'-'+Math.random().toString(36).slice(2,7),d,a:Math.round($('amt').value*100)/100,c:$('cat').value,n:$('note').value.trim(),t:$('type').value};
+  save(d.slice(0,7),m=>m.items.push(x));$('amt').value=$('note').value='';};
+$('type').onchange=cats;cats();
+$('year').onchange=()=>{sel=$('year').value+sel.slice(4,7)+'-01';render()};
+$('start').onchange=()=>save('settings',m=>m.start=Number($('start').value)||0);
+function ready(where){$('add').disabled=false;$('start').disabled=false;$('status').textContent='Ready.';$('where').textContent=where;render()}
+function local(){db=null;try{data=JSON.parse(localStorage.getItem('expenses'))||{}}catch(e){}ready('Records are saved only in this browser on this device.')}
+(async()=>{
+  $('start').disabled=true;render();
+  if(!window.claude)return local();
+  try{
+    db=await claude.use('db');const user=await claude.use('user');
+    if(!db||!user)return local();
+    col='data/users/'+await user.id();
+    let loaded=false;
+    db.collection(col).onSnapshot(s=>{
+      if(!loaded&&s.metadata&&s.metadata.fromCache)return;
+      data={...Object.fromEntries(s.docs.map(d=>[d.id,JSON.parse(JSON.stringify(d.data()))]))};
+      if(!loaded){loaded=true;ready('Records are saved to your private space in this page’s database.')}else render();
+    },()=>{$('status').textContent='Could not load your records. Reload to try again.'});
+    setTimeout(()=>{if(!loaded)$('status').textContent='Still loading. Reload the page if this does not change.'},10000);
+  }catch(e){$('status').textContent='Could not load your records. Reload to try again.'}
+})();
+</script>
+</body>
+</html>
